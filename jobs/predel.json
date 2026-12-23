@@ -1,7 +1,8 @@
 {
   "slug": "predel",
   "tag": "up-predel",
-  "size": 42320226,
-  "parts": 6,
-  "time": 1798009020332
+  "size": 362281,
+  "parts": 1,
+  "patch": true,
+  "time": 1798009543930
 }
