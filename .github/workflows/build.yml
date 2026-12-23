@@ -1,4 +1,4 @@
-# builder-v2 — файл сборки «Сборщика». Обновляется приложением автоматически.
+# builder-v3 — файл сборки «Сборщика». Обновляется приложением автоматически.
 name: Build APK
 on:
   push:
@@ -20,8 +20,8 @@ jobs:
           set +o pipefail
           J=$(git -c core.quotepath=off diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'jobs/*.json' 2>/dev/null | head -1)
           if [ -n "$J" ]; then
-            T=$(jq -r .tag "$J"); N=$(jq -r .slug "$J"); SZ=$(jq -r .size "$J")
-            echo "Job: $J tag=$T size=$SZ"
+            T=$(jq -r .tag "$J"); N=$(jq -r .slug "$J"); SZ=$(jq -r .size "$J"); P=$(jq -r '.patch // false' "$J")
+            echo "Job: $J tag=$T size=$SZ patch=$P"
             mkdir -p /tmp/parts
             for i in 1 2 3; do gh release download "$T" -p 'part*' -D /tmp/parts --clobber && break; sleep 10; done
             cat $(ls /tmp/parts/part* | sort) > /tmp/app.zip
@@ -36,7 +36,26 @@ jobs:
           fi
           N=$(echo "$N" | sed -E 's/ ?\([0-9]+\)$//; s/[^A-Za-z0-9_-]/_/g')
           echo "Archive: $Z -> $N"
-          unzip -q -o "$Z" -d /tmp/p
+          mkdir -p /tmp/p
+          if [ "$P" = "true" ]; then
+            mkdir -p /tmp/base
+            for i in 1 2 3; do gh release download "base-$N" -p 'base.zip' -D /tmp/base --clobber && break; sleep 10; done
+            if [ ! -f /tmp/base/base.zip ]; then echo "::error::No base for $N - build the full archive once"; exit 1; fi
+            unzip -q -o /tmp/base/base.zip -d /tmp/p
+            unzip -q -o "$Z" -d /tmp/p
+            if [ -f /tmp/p/builder-patch.json ]; then
+              jq -r '.delete // [] | .[]' /tmp/p/builder-patch.json | while IFS= read -r D; do
+                case "$D" in ""|/*|*..*) continue;; esac
+                echo "Delete: $D"; rm -rf "/tmp/p/$D"
+              done
+              rm -f /tmp/p/builder-patch.json
+            fi
+            echo "Patch applied"
+            mkdir -p /tmp/nb && (cd /tmp/p && zip -q -r -X /tmp/nb/base.zip .)
+          else
+            unzip -q -o "$Z" -d /tmp/p
+            mkdir -p /tmp/nb && cp "$Z" /tmp/nb/base.zip
+          fi
           S=$(find /tmp/p -maxdepth 4 -name 'settings.gradle*' | head -1)
           if [ -z "$S" ]; then echo "No settings.gradle in archive"; exit 1; fi
           echo "name=$N" >> $GITHUB_OUTPUT
@@ -84,3 +103,7 @@ jobs:
           gh release delete "app-$N" -y --cleanup-tag || true
           gh release create "app-$N" "$N.apk" -t "$N" -n "APK: $N"
           if [ -n "$T" ]; then gh release delete "$T" -y --cleanup-tag || true; fi
+          if [ -f /tmp/nb/base.zip ]; then
+            gh release view "base-$N" >/dev/null 2>&1 || gh release create "base-$N" -t "base: $N" -n "База для патчей «Сборщика»" --prerelease || true
+            gh release upload "base-$N" /tmp/nb/base.zip --clobber || echo "Base upload failed"
+          fi
